@@ -47,6 +47,7 @@ def single_tone_classifier(sg, observed_melody, snr):
 
             projection = H_n.T @ yn
             errors[j] += np.sum(yn**2) - (1 / K_div_10) * np.sum(projection**2)
+            #errors[j] += np.sum(yn**2) - 0.5 * np.sum(projection**2) / (K_div_10 / 2)
 
     best_hypothesis = np.argmin(errors)
     melody_index = best_hypothesis // 2
@@ -106,6 +107,8 @@ def triple_tone_classifier(sg, observed_melody, snr):
 
             projection = H_n.T @ yn
             errors[j] += np.sum(yn ** 2) - (1 / K_div_10) * np.sum(projection ** 2)
+            #errors[j] += np.sum(yn**2) - 0.5 * np.sum(projection**2) / (K_div_10 / 2)
+
 
     best_hypothesis = np.argmin(errors)
     melody_index = best_hypothesis // 2
@@ -116,9 +119,9 @@ def triple_tone_classifier(sg, observed_melody, snr):
 def monte_carlo_simulation():
     sg = SignalGenerator()
 
-    single_or_triple_tone = 1
+    #single_or_triple_tone = 1
 
-    sim_nr = 5 #number of simulations 
+    sim_nr = 1000 #number of simulations 
     c_id = -1
     c_mismatch = -1
     nr_of_notes_generator = [1, 3, 1, 3]
@@ -131,18 +134,23 @@ def monte_carlo_simulation():
         classification_sum = 0
         for SNR_DB in tqdm(range(-50, 0, 10)):
             melodies, ids, mismatches = sg.generate_random_melodies(sim_nr, SNR_DB, nr_of_notes_generator[run])
+            errors = 0
             for melody_index in range(sim_nr):
+                obs = melodies[melody_index]
                 if nr_of_notes_classifier[run] == 1:
-                    c_id, c_mismatch = single_tone_classifier(sg, melodies[melody_index], SNR_DB)
+                    c_id, c_mismatch = single_tone_classifier(sg, obs, SNR_DB)
                 elif nr_of_notes_classifier[run] == 3:
-                    c_id, c_mismatch = triple_tone_classifier(sg, melodies[melody_index], SNR_DB)
+                    c_id, c_mismatch = triple_tone_classifier(sg, obs, SNR_DB)
                 
                 if c_id != ids[melody_index] or c_mismatch != mismatches[melody_index]:
-                    classification_sum += 1 / sim_nr
+                    #classification_sum += 1 / sim_nr
+                    errors += 1
 
+            misclassification_rate = errors / sim_nr
             SNR_DB_list.append(SNR_DB)
-            success_list.append(classification_sum)
-            classification_sum = 0
+            success_list.append(misclassification_rate)
+            #classification_sum = 0
+            errors = 0
 
         print(f"{SNR_DB_list=}")
         print(f"{success_list=}")
@@ -160,6 +168,7 @@ def monte_carlo_simulation():
             img_name = "single_tone_three_detector"
         elif run == 3:
             plt.title("Three tone melody with three tone classifier")
+            img_name = "triple_tone_three_detector"
 
         plt.xlabel("SNR")
         plt.ylabel("Misclassification")
@@ -189,3 +198,53 @@ monte_carlo_simulation()
 #        nr_errors += 1
 #
 #print(f"Number of total errors: {nr_errors}")
+def single_tone_classifier_debug(sg, observed_melody):
+    nr_hypotheses = sg.nr_hypotheses
+    K = sg.nr_note_samples
+    K_div_10 = K // 10
+    pause_length = len(sg.pause)
+    N = len(sg.get_melody(0))
+
+    errors = np.zeros(nr_hypotheses)
+
+    for j in range(nr_hypotheses):
+        melody_id = j // 2
+        pitch_mismatch = sg.pitch_mismatches[j % 2]
+
+        H_j = single_tone_H_matrix(sg, melody_id, pitch_mismatch)
+
+        for n in range(N):
+            start_index = n * (K + pause_length)
+            end_index = start_index + K_div_10
+            if end_index > len(observed_melody):
+                # store a large error so hyp is disfavored if incomplete
+                errors[j] += 1e9
+                continue
+
+            yn = observed_melody[start_index:end_index]
+            H_n = H_j[n * K_div_10 : (n + 1) * K_div_10, :]
+
+            proj = H_n.T @ yn
+            # keep the same score formula you used
+            errors[j] += np.sum(yn**2) - (1 / K_div_10) * np.sum(proj**2)
+
+    # Print some diagnostics
+    print("len(observed_melody):", len(observed_melody))
+    print("K, K_div_10, pause_length, N:", K, K_div_10, pause_length, N)
+    expected_len = N * K + (N - 1) * pause_length
+    print("expected approx length (N*K + (N-1)*pause):", expected_len)
+    return errors
+
+
+#sg = SignalGenerator()
+## generate just one melody, SNR=60 dB, try 3 notes so there's pauses if generator uses them
+#melodies, ids, mismatches = sg.generate_random_melodies(1, 60, 3)
+#obs = melodies[0]
+#true_id = ids[0]
+#true_mismatch = mismatches[0]
+#print("true_id, true_mismatch:", true_id, true_mismatch)
+## call your classifier but make it return the full errors vector
+#err_vec = single_tone_classifier_debug(sg, obs)   # see function below
+#print("errors (all):", err_vec)
+#print("best (argmin):", np.argmin(err_vec), "best (argmax):", np.argmax(err_vec))
+
